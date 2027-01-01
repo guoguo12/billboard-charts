@@ -27,9 +27,6 @@ _ENTRY_TITLE_ATTR = "data-title"
 _ENTRY_ARTIST_ATTR = "data-artist"
 _ENTRY_IMAGE_SELECTOR = "img.chart-list-item__image"
 _ENTRY_RANK_ATTR = "data-rank"
-# On new style pages, the column headings of chart data
-# Used to determine if the "Award" column is present in the chart.
-_CHART_HEADER_CELLS = "div.o-chart-results-list-header__item span"
 
 # constants for the getMinistatsCellValue helper function
 _MINISTATS_CELL = "div.chart-list-item__ministats-cell"
@@ -317,13 +314,6 @@ class ChartData:
             )
             self.entries.append(entry)
 
-    def _pageHasAwardColumn(self, soup):
-        cols = soup.select(_CHART_HEADER_CELLS)
-        for span in cols:
-            if "award" in span.string.lower():
-                return True
-        return False
-
     def _parseNewStylePage(self, soup):
         dateElement = soup.select_one("#chart-date-picker")
         if dateElement:
@@ -362,7 +352,9 @@ class ChartData:
 
             imageElement = entrySoup.select_one("li:nth-child(2) img")
             if imageElement:
-                image = imageElement.get("data-lazy-src", None)
+                image = imageElement.get("data-lazy-src") or imageElement.get(
+                    "src", None
+                )
             else:
                 image = None
 
@@ -372,29 +364,32 @@ class ChartData:
                 message = "Failed to parse rank"
                 raise BillboardParseException(message)
 
-            def getMeta(attribute, which_li, ifNoValue=None):
-                try:
-                    selected = entrySoup.select_one("ul").select("li")[which_li]
+            def getMeta(attribute, ifNoValue=None):
+                # Per-entry metadata is grouped into a single list item,
+                # one labeled row per type.
+                meta_labels = {"last": "LW", "peak": "PEAK", "week": "WEEKS ON CHART"}
 
-                    if not selected:
-                        return ifNoValue
+                label_text = meta_labels.get(attribute, "")
+                for label in entrySoup.select("span.c-span"):
+                    if label.get_text(strip=True).upper() == label_text:
+                        valueUl = label.find_next_sibling("ul")
+                        valueEl = (
+                            valueUl.select_one("span.c-label") if valueUl else None
+                        )
+                        text = (valueEl.text if valueEl else "").strip()
+                        if not text or text == "-":
+                            return ifNoValue
+                        try:
+                            return int(text)
+                        except ValueError:
+                            return ifNoValue
 
-                    value = selected.text.strip()
-                    if value == "-":
-                        return ifNoValue
-                    else:
-                        return int(value)
-                except:
-                    message = "Failed to parse metadata value: %s" % attribute
-                    raise BillboardParseException(message)
+                return ifNoValue
 
-            # Some pages do not show an award column in their chart data.
-            # If missing, this changes the column number offsets.
-            awardColumnOffset = 0 if self._pageHasAwardColumn(soup) else -1
             if self.date:
-                peakPos = getMeta("peak", 4 + awardColumnOffset)
-                lastPos = getMeta("last", 3 + awardColumnOffset, ifNoValue=0)
-                weeks = getMeta("week", 5 + awardColumnOffset, ifNoValue=1)
+                peakPos = getMeta("peak")
+                lastPos = getMeta("last", ifNoValue=0)
+                weeks = getMeta("week", ifNoValue=1)
                 isNew = True if weeks == 1 else False
             else:
                 peakPos = lastPos = weeks = None
